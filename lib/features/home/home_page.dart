@@ -1,6 +1,7 @@
 import 'package:dpad/dpad.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:pure_live/modules/vod/index.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:pure_live/exports/package_export.dart';
 import 'package:pure_live/app/router/app/app_router.dart';
 import 'package:pure_live/modules/live/hot/hot_page.dart';
@@ -12,7 +13,6 @@ import 'package:pure_live/modules/music/music_section_view.dart';
 import 'package:pure_live/modules/video/video_section_view.dart';
 import 'package:pure_live/features/home/home_update_dialog.dart';
 import 'package:pure_live/modules/live/history/history_page.dart';
-import 'package:pure_live/features/home/exit_confirm_dialog.dart';
 import 'package:pure_live/modules/live/search/tv_search_page.dart';
 import 'package:pure_live/features/settings/tv_settings_page.dart';
 import 'package:pure_live/modules/live/favorite/favorite_page.dart';
@@ -41,6 +41,20 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   /// One stable node per music/video section entry.
   final Map<String, FocusNode> _sectionFocusNodes = {};
+
+  /// Timestamp of the last root back press for double-back-to-exit.
+  DateTime? _lastBackPressedAt;
+
+  void _handleExitBackPress() {
+    final now = DateTime.now();
+    if (_lastBackPressedAt != null && now.difference(_lastBackPressedAt!) < const Duration(seconds: 2)) {
+      _lastBackPressedAt = null;
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackPressedAt = now;
+    SmartDialog.showToast(i18nOr('press_back_again_to_exit', '再按一次返回退出应用'));
+  }
 
   FocusNode _sectionNode(String key) => _sectionFocusNodes.putIfAbsent(key, FocusNode.new);
 
@@ -343,13 +357,12 @@ class _HomePageState extends ConsumerState<HomePage> {
     final isCurrentCacheable = cacheableTypes.contains(currentMenuType);
     final stackIndex = cacheableTypes.indexOf(currentMenuType);
 
-    // The home page sits at the route root, so a back press here means the
-    // user wants out — ask before leaving, with the donation note attached.
+    // Double-back on the home route exits directly without an interruptive dialog.
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        showExitConfirmDialog(context, ref);
+        _handleExitBackPress();
       },
       // The opening highlight claims the selected entry's own node, so the app
       // opens with the remote on follows (or whatever the menu lands on) instead of
@@ -358,8 +371,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         openingFocus: isLiveMode ? _nodeFor(currentIndex) : null,
         child: Row(
           children: [
-            DpadRegion(
-              child: AnimatedContainer(
+            RepaintBoundary(
+              child: DpadRegion(
+                child: AnimatedContainer(
                 // Named for the tests that pin the rail's width to the font
                 // setting: the sidebar is not otherwise identifiable from outside.
                 key: const Key('home-sidebar'),
@@ -435,6 +449,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ),
                 ),
               ),
+              ),
             ),
             Expanded(
               child: DpadRegion(
@@ -445,18 +460,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   // home stack here, and the music/video sections run their
                   // own keep-alive cache inside their section views.
                   child: !isLiveMode
-                      ? Container(
-                          key: ValueKey('mode_${appMode.name}'),
-                          child: _buildModePane(appMode)
-                              .animate()
-                              .fadeIn(duration: 200.ms, curve: Curves.easeOutCubic)
-                              .scale(
-                                begin: const Offset(0.95, 0.95),
-                                end: const Offset(1.0, 1.0),
-                                duration: 250.ms,
-                                curve: Curves.easeOutCubic,
-                              ),
-                        )
+                      ? KeyedSubtree(key: ValueKey('mode_${appMode.name}'), child: _buildModePane(appMode))
                       : effectiveKeepAlive
                       ? Stack(
                           children: [
@@ -469,45 +473,21 @@ class _HomePageState extends ConsumerState<HomePage> {
                                   final isCurrent = currentMenuType == type;
                                   return TvLazyWrapper(
                                     isCurrent: isCurrent,
-                                    child: _buildPageContent(context, ref, type)
-                                        .animate(target: isCurrent ? 1.0 : 0.0)
-                                        .fadeIn(duration: 200.ms, curve: Curves.easeOutCubic)
-                                        .scale(
-                                          begin: const Offset(0.95, 0.95),
-                                          end: const Offset(1.0, 1.0),
-                                          duration: 250.ms,
-                                          curve: Curves.easeOutCubic,
-                                        ),
+                                    child: _buildPageContent(context, ref, type),
                                   );
                                 }).toList(),
                               ),
                             ),
                             if (!isCurrentCacheable)
-                              Container(
+                              KeyedSubtree(
                                 key: ValueKey(currentIndex),
-                                child: _buildPageContent(context, ref, currentMenuType)
-                                    .animate()
-                                    .fadeIn(duration: 200.ms, curve: Curves.easeOutCubic)
-                                    .scale(
-                                      begin: const Offset(0.95, 0.95),
-                                      end: const Offset(1.0, 1.0),
-                                      duration: 250.ms,
-                                      curve: Curves.easeOutCubic,
-                                    ),
+                                child: _buildPageContent(context, ref, currentMenuType),
                               ),
                           ],
                         )
-                      : Container(
+                      : KeyedSubtree(
                           key: ValueKey(currentIndex),
-                          child: _buildPageContent(context, ref, currentMenuType)
-                              .animate()
-                              .fadeIn(duration: 200.ms, curve: Curves.easeOutCubic)
-                              .scale(
-                                begin: const Offset(0.95, 0.95),
-                                end: const Offset(1.0, 1.0),
-                                duration: 250.ms,
-                                curve: Curves.easeOutCubic,
-                              ),
+                          child: _buildPageContent(context, ref, currentMenuType),
                         ),
                 ),
               ),
@@ -543,7 +523,7 @@ class _HomePageState extends ConsumerState<HomePage> {
           focusNode: focusNode,
           onTap: onTap,
         ),
-      ).animate().fadeIn(duration: 150.ms).slideX(begin: -0.05, end: 0, duration: 200.ms, curve: Curves.easeOutCubic);
+      );
     }
 
     return TvIconButton(

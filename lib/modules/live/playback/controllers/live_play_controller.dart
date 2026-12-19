@@ -3,12 +3,10 @@ import 'dart:developer';
 import 'package:flutter/painting.dart';
 import 'package:pure_live/player/index.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import 'package:media_core/core/player_core_state.dart';
+import 'package:media_core/media_core.dart';
 import 'package:pure_live/exports/common_export.dart';
 import 'package:pure_live/modules/vod/controllers/music_player_controller.dart';
 import 'package:pure_live/modules/vod/controllers/video_player_controller.dart';
-import 'package:media_core/error/player_failure.dart';
-import 'package:media_core/error/error_formatter.dart';
 import 'package:pure_live/services/settings/settings.dart';
 import 'package:pure_live/core/common/site_transport_failure.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -771,6 +769,14 @@ class LivePlayController extends _$LivePlayController {
     // without a recovery resolver return an empty list and the existing
     // lines are reused.
     manager.onEngineFallbackUrls = (nextEngine) async {
+      try {
+        return await _repository.fetchPlayUrlsForRecovery(detail, quality);
+      } catch (_) {
+        return const <String>[];
+      }
+    };
+
+    manager.onRecoveryUrls = () async {
       try {
         return await _repository.fetchPlayUrlsForRecovery(detail, quality);
       } catch (_) {
