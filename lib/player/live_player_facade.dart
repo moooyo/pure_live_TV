@@ -36,6 +36,9 @@ final class LivePlayerFacade {
     : preferredEngine = defaultEngine {
     _controller = LivePlaybackController(
       kernel,
+      // Fail over to the next CDN line quickly (6s instead of 18s) when a
+      // live stream connects but stalls with zero video frames on open.
+      watchdogs: LiveWatchdogs(sourceReadyTimeout: const Duration(seconds: 6)),
       onRecoverySources: _refreshRecoverySources,
       onEngineFallbackSources: _refreshEngineFallbackSources,
     );
