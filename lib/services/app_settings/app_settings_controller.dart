@@ -35,7 +35,8 @@ class AppSettingsController extends _$AppSettingsController {
       enableBackgroundPlay: HivePrefUtil.getBool('enableBackgroundPlay') ?? false,
       enableRotateScreen: HivePrefUtil.getBool('enableRotateScreen') ?? false,
       enableScreenKeepOn: HivePrefUtil.getBool('enableScreenKeepOn') ?? true,
-      enableAutoCheckUpdate: HivePrefUtil.getBool('enableAutoCheckUpdate') ?? true,
+      // Upstream auto-update checks are disabled on this fork.
+      enableAutoCheckUpdate: false,
       enableFullScreenDefault: HivePrefUtil.getBool('enableFullScreenDefault') ?? false,
       showSplashPage: HivePrefUtil.getBool('showSplashPage') ?? true,
       enableAsmrSleepMode: HivePrefUtil.getBool('enableAsmrSleepMode') ?? false,

@@ -124,8 +124,17 @@ class VersionUtil {
   /// dialog awaits it instead of reading a verdict that has not been reached.
   static Future<bool>? _checkInFlight;
 
+  /// Upstream update checks are disabled on this custom fork to avoid overwriting local fixes.
+  static bool updatesDisabled = true;
+
   /// Runs the update check, joining one that is already running.
-  Future<bool> checkUpdate() => _checkInFlight ??= _runCheckUpdate().whenComplete(() => _checkInFlight = null);
+  Future<bool> checkUpdate() {
+    if (updatesDisabled) {
+      _setHasNewVersion(false);
+      return Future<bool>.value(false);
+    }
+    return _checkInFlight ??= _runCheckUpdate().whenComplete(() => _checkInFlight = null);
+  }
 
   /// Waits for a running check and reports its verdict.
   ///

@@ -85,19 +85,8 @@ class AppInitializer {
     // injected here rather than linking a second runtime into media_core_ingest.
     configureIngestFfmpegStarter(ffmpegKitIngestStarter);
 
-    // Version info plus the startup update check.
-    //
-    // The check does an HTTP fetch and a JSON parse on the main isolate; running
-    // it while the first frames were being built competed with startup (logcat
-    // showed 65-99 skipped frames and a frame-time warning). It is deferred past
-    // the first frames instead, and only the cheap package-info read happens
-    // now.
-    unawaited(() async {
-      await VersionUtil.initPackageInfo();
-      if (!SettingsService.to.appState.enableAutoCheckUpdate) return;
-      await Future<void>.delayed(const Duration(seconds: 3));
-      await VersionUtil().checkUpdate();
-    }());
+    // Load package version info only; upstream update checks are disabled on this fork.
+    unawaited(VersionUtil.initPackageInfo());
 
     // Taobao Live was retired; its account cookie is dropped once so it cannot
     // be re-exported by a later backup.

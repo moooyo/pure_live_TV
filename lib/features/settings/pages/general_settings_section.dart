@@ -15,8 +15,6 @@ class GeneralSettingsSectionPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appState = ref.watch(appSettingsControllerProvider);
-    final app = ref.read(appSettingsControllerProvider.notifier);
     final exitState = ref.watch(exitSettingsControllerProvider);
     final exit = ref.read(exitSettingsControllerProvider.notifier);
 
@@ -26,13 +24,6 @@ class GeneralSettingsSectionPage extends ConsumerWidget {
         TvSettingsGroupTitle(title: i18n('general')),
         TvSettingsCard(
           children: [
-            TvSettingsSwitchTile(
-              title: i18n('auto_check_update'),
-              subtitle: i18n('ui_check_for_updates_on_startup'),
-              icon: Remix.refresh_line,
-              value: appState.enableAutoCheckUpdate,
-              onChanged: (v) => app.update(appState.copyWith(enableAutoCheckUpdate: v)),
-            ),
             TvSettingsOptionTile(
               title: i18n('enable_countdown_close'),
               subtitle: i18n('ui_close_the_app_after_a_period_of_inactivity'),
