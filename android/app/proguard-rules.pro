@@ -49,3 +49,8 @@
 -keep class tv.danmaku.ijk.media.player.** {*; }
 -dontwarn tv.danmaku.ijk.media.**
 -keep interface tv.danmaku.ijk.media.player.** { *; }
+
+## 7. 保留 FvpPlugin 的 textures 字段供视频出帧停滞探针读取
+-keep class com.mediadevkit.fvp.FvpPlugin {
+    <fields>;
+}

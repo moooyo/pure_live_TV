@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer';
 import 'live_player_facade.dart';
 import 'models/player_engine.dart';
+import 'core/android_fvp_frame_probe.dart';
 import 'core/playback_proxy_policy.dart';
 import 'core/owned_input_opener.dart';
 import '../services/settings/settings.dart';
@@ -268,12 +269,20 @@ final class FvpHostConfig {
   static List<String>? audioBackends() =>
       defaultTargetPlatform == TargetPlatform.android ? const <String>['OpenSL', 'AudioTrack', 'AAudio'] : null;
 
+  static PlayerAdapterCapabilities capabilities() {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return FvpPlayerAdapter.defaultCapabilities.copyWith(supportsVideoFrameProgress: true);
+    }
+    return FvpPlayerAdapter.defaultCapabilities;
+  }
+
   static PlayerAdapter createAdapter(String id) {
     final settings = SettingsService.to.playerState;
+    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
 
     return FvpPlayerAdapter(
       id: id,
-      capabilities: FvpPlayerAdapter.defaultCapabilities,
+      capabilities: capabilities(),
       // `avio.http_proxy` is re-read at every engine creation (fvp builds a
       // fresh player per source); a DIRECT policy resolves to '' which FFmpeg
       // ignores. Empty for loopback inputs as well — see
@@ -283,6 +292,7 @@ final class FvpHostConfig {
       },
       videoDecoders: videoDecoders(hardware: settings.enableCodec),
       audioBackends: audioBackends(),
+      videoFrameTimestampProbe: isAndroid ? AndroidFvpFrameProbe.getTextureTimestamp : null,
     );
   }
 }
@@ -525,7 +535,7 @@ class GlobalPlayerService {
         return PlayerAdapterRegistration(
           id: BackendIds.fvp,
           factory: const _FvpFactory(),
-          capabilities: FvpPlayerAdapter.defaultCapabilities,
+          capabilities: FvpHostConfig.capabilities(),
           priority: priority,
         );
     }

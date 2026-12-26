@@ -7,6 +7,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private var nativeHttpChannel: NativeHttpChannel? = null
     private var deepLinkChannel: DeepLinkChannel? = null
+    private var videoFrameProbeChannel: VideoFrameProbeChannel? = null
 
     // Handle ACTION_VIEW links explicitly through DeepLinkChannel so GoRouter
     // never receives raw web URLs as unknown Flutter route names.
@@ -23,6 +24,9 @@ class MainActivity : FlutterActivity() {
                 it.handleIntent(intent)
             }
         }
+        if (videoFrameProbeChannel == null) {
+            videoFrameProbeChannel = VideoFrameProbeChannel(flutterEngine)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -36,6 +40,8 @@ class MainActivity : FlutterActivity() {
         nativeHttpChannel = null
         deepLinkChannel?.dispose()
         deepLinkChannel = null
+        videoFrameProbeChannel?.dispose()
+        videoFrameProbeChannel = null
         super.onDestroy()
     }
 }
