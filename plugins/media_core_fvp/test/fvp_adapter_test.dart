@@ -101,6 +101,34 @@ void main() {
       adapter.videoConfig = const FvpVideoConfig(fit: BoxFit.fill);
       expect(notifications, 1);
     });
+
+    test('sampleVideoFrameTimestamp reports progress only when rendered timestamp advances', () async {
+      final timestamps = <int?>[0, 1000, 1000, 2000, -1, 2000, 3000];
+      var index = 0;
+      final adapter = FvpPlayerAdapter(
+        capabilities: FvpPlayerAdapter.defaultCapabilities.copyWith(supportsVideoFrameProgress: true),
+        videoFrameTimestampProbe: (_) async => timestamps[index++],
+      );
+      addTearDown(adapter.dispose);
+
+      expect(await adapter.sampleVideoFrameTimestamp(1), isFalse); // 0 -> no frame yet
+      expect(await adapter.sampleVideoFrameTimestamp(1), isTrue);  // 1000 -> first frame
+      expect(await adapter.sampleVideoFrameTimestamp(1), isFalse); // 1000 -> frozen
+      expect(await adapter.sampleVideoFrameTimestamp(1), isTrue);  // 2000 -> advanced
+      expect(await adapter.sampleVideoFrameTimestamp(1), isFalse); // -1 -> transient unregistered
+      expect(await adapter.sampleVideoFrameTimestamp(1), isFalse); // 2000 -> still frozen
+      expect(await adapter.sampleVideoFrameTimestamp(1), isTrue);  // 3000 -> advanced
+    });
+
+    test('sampleVideoFrameTimestamp falls back to heartbeat when probe reports unsupported (null)', () async {
+      final adapter = FvpPlayerAdapter(
+        capabilities: FvpPlayerAdapter.defaultCapabilities.copyWith(supportsVideoFrameProgress: true),
+        videoFrameTimestampProbe: (_) async => null,
+      );
+      addTearDown(adapter.dispose);
+
+      expect(await adapter.sampleVideoFrameTimestamp(1), isTrue);
+    });
   });
 
   group('FvpVideoConfig', () {

@@ -19,6 +19,7 @@ final class FvpAdapterFactory implements PlayerAdapterFactory {
     this.videoDecoders,
     this.audioBackends,
     this.videoConfig = const FvpVideoConfig(),
+    this.videoFrameTimestampProbe,
     this.configure,
   });
 
@@ -37,6 +38,9 @@ final class FvpAdapterFactory implements PlayerAdapterFactory {
   /// How the texture each adapter owns is presented and sized.
   final FvpVideoConfig videoConfig;
 
+  /// Optional platform frame-timestamp probe for video frame stall detection.
+  final Future<int?> Function(int textureId)? videoFrameTimestampProbe;
+
   /// Runs once per adapter after construction, for per-instance customisation.
   final void Function(FvpPlayerAdapter adapter)? configure;
 
@@ -49,6 +53,7 @@ final class FvpAdapterFactory implements PlayerAdapterFactory {
       videoDecoders: videoDecoders,
       audioBackends: audioBackends,
       videoConfig: videoConfig,
+      videoFrameTimestampProbe: videoFrameTimestampProbe,
     );
 
     configure?.call(adapter);

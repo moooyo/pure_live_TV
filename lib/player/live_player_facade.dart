@@ -37,8 +37,13 @@ final class LivePlayerFacade {
     _controller = LivePlaybackController(
       kernel,
       // Fail over to the next CDN line quickly (6s instead of 18s) when a
-      // live stream connects but stalls with zero video frames on open.
-      watchdogs: LiveWatchdogs(sourceReadyTimeout: const Duration(seconds: 6)),
+      // live stream connects but stalls with zero video frames on open, and
+      // recover within 8s if a hardware video decoder freezes mid-stream while
+      // audio keeps advancing.
+      watchdogs: LiveWatchdogs(
+        sourceReadyTimeout: const Duration(seconds: 6),
+        videoFrameStallTimeout: const Duration(seconds: 8),
+      ),
       onRecoverySources: _refreshRecoverySources,
       onEngineFallbackSources: _refreshEngineFallbackSources,
     );

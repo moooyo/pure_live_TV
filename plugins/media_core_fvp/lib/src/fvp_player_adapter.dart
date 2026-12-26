@@ -34,6 +34,7 @@ final class FvpPlayerAdapter extends PlayerAdapterBase implements PlayerVideo {
     this.videoDecoders,
     this.audioBackends,
     FvpVideoConfig videoConfig = const FvpVideoConfig(),
+    this.videoFrameTimestampProbe,
   }) : _videoConfig = videoConfig,
        super(capabilities: capabilities) {
     _fitNotifier.value = videoConfig.fit;
@@ -54,6 +55,16 @@ final class FvpPlayerAdapter extends PlayerAdapterBase implements PlayerVideo {
 
   /// Native audio backend list; null leaves mdk's default.
   final List<String>? audioBackends;
+
+  /// Optional platform probe that reads the latest rendered frame timestamp
+  /// (in nanoseconds) for [textureId].
+  ///
+  /// Expected return values:
+  /// - `> 0`: latest rendered frame timestamp
+  /// - `0`: surface attached but no frame rendered yet
+  /// - `< 0`: texture not registered / released (transient)
+  /// - `null`: probe unsupported on this platform/renderer
+  final Future<int?> Function(int textureId)? videoFrameTimestampProbe;
 
   FvpVideoConfig _videoConfig;
 
@@ -91,6 +102,11 @@ final class FvpPlayerAdapter extends PlayerAdapterBase implements PlayerVideo {
   bool _playingNow = false;
   bool _bufferingNow = false;
   bool _audioOutputSuppressed = false;
+
+  int? _lastVideoFrameTimestamp;
+  bool _frameProbeInFlight = false;
+  bool _frameProbeUnsupported = false;
+  int _frameProbeTickCounter = 0;
 
   /// Whether the current source is a live (non-seekable) stream.
   bool _liveSource = false;
@@ -153,6 +169,14 @@ final class FvpPlayerAdapter extends PlayerAdapterBase implements PlayerVideo {
     _playingNow = false;
     _bufferingNow = false;
     _lastEmittedVolume = -1.0;
+    _resetFrameProbeState();
+  }
+
+  void _resetFrameProbeState() {
+    _lastVideoFrameTimestamp = null;
+    _frameProbeInFlight = false;
+    _frameProbeUnsupported = false;
+    _frameProbeTickCounter = 0;
   }
 
   @override
@@ -691,7 +715,86 @@ final class FvpPlayerAdapter extends PlayerAdapterBase implements PlayerVideo {
 
         emitVolumeChanged(volume.clamp(0.0, 1.0));
       }
+
+      _maybePollVideoFrameProgress(player);
     });
+  }
+
+  void _maybePollVideoFrameProgress(mdk.Player player) {
+    if (!capabilities.supportsVideoFrameProgress || videoFrameTimestampProbe == null) {
+      return;
+    }
+    if (audioOnly || _bufferingNow) return;
+
+    // Sample once per second (every second 500ms tick, starting on the first tick).
+    final shouldSample = (_frameProbeTickCounter++ % 2) == 0;
+    if (!shouldSample) return;
+
+    final textureId = _textureNotifier.value;
+    if (textureId == null) return;
+
+    if (_frameProbeUnsupported) {
+      // Renderer cannot report SurfaceTexture timestamps (e.g. Impeller
+      // SurfaceProducer); keep the watchdog fed rather than causing false stalls.
+      emitVideoFrameProgress();
+      return;
+    }
+
+    if (_frameProbeInFlight) return;
+    _frameProbeInFlight = true;
+
+    unawaited(_sampleVideoFrameProgressForPlayer(player, textureId));
+  }
+
+  Future<void> _sampleVideoFrameProgressForPlayer(mdk.Player player, int textureId) async {
+    try {
+      await sampleVideoFrameTimestamp(
+        textureId,
+        isStillActive: () => !isDisposed && _player == player && _hasOpened && _playingNow && !audioOnly && _textureNotifier.value == textureId,
+      );
+    } finally {
+      _frameProbeInFlight = false;
+    }
+  }
+
+  /// Queries [videoFrameTimestampProbe] once for [textureId] and emits
+  /// [PlayerAdapterEvent.videoFrameProgress] when a new video frame rendered.
+  @visibleForTesting
+  Future<bool> sampleVideoFrameTimestamp(
+    int textureId, {
+    bool Function()? isStillActive,
+  }) async {
+    final probe = videoFrameTimestampProbe;
+    if (!capabilities.supportsVideoFrameProgress || probe == null) return false;
+
+    int? timestamp;
+    try {
+      timestamp = await probe(textureId);
+    } on Object {
+      timestamp = null;
+    }
+
+    if (isStillActive != null && !isStillActive()) return false;
+    if (isDisposed) return false;
+
+    if (timestamp == null) {
+      _frameProbeUnsupported = true;
+      emitVideoFrameProgress();
+      return true;
+    }
+
+    if (timestamp <= 0) {
+      // 0 = no frame rendered yet; < 0 = texture not registered / released.
+      return false;
+    }
+
+    if (timestamp != _lastVideoFrameTimestamp) {
+      _lastVideoFrameTimestamp = timestamp;
+      emitVideoFrameProgress();
+      return true;
+    }
+
+    return false;
   }
 
   void _stopPositionPolling() {
@@ -865,6 +968,7 @@ final class FvpPlayerAdapter extends PlayerAdapterBase implements PlayerVideo {
         return;
       }
 
+      _resetFrameProbeState();
       _textureNotifier.value = textureId;
       _sizeNotifier.value = size;
 
@@ -931,6 +1035,7 @@ final class FvpPlayerAdapter extends PlayerAdapterBase implements PlayerVideo {
   Future<void> _releaseTexture() async {
     _attachGeneration++;
     _attachingForPlayer = null;
+    _resetFrameProbeState();
     final player = _player;
     final owned = _textureNotifier.value != null;
 
