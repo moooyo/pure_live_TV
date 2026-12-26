@@ -7,6 +7,7 @@ import 'package:media_core/media_core.dart';
 import 'package:media_core_live/media_core_live.dart';
 import 'package:media_core_media_kit/media_core_media_kit.dart' show kMediaKitCustomInputKey;
 import '../services/settings/settings.dart';
+import 'core/android_media_session.dart';
 import 'core/playback_header_resolver.dart';
 import 'core/flv_legacy_hevc_relay.dart';
 import 'core/flv_splice_relay.dart';
@@ -62,6 +63,12 @@ final class LivePlayerFacade {
     );
 
     _bindController();
+
+    AndroidMediaSession.bindPlaybackCallbacks(
+      onPlay: resume,
+      onPause: pause,
+      onStop: pause,
+    );
   }
 
   /// The engine the app prefers for the next session.
@@ -429,6 +436,42 @@ final class LivePlayerFacade {
   /// check. Set on play, cleared with the next one.
   String? _currentPlatform;
 
+  /// The live room currently published to Android MediaSession, if any.
+  LiveRoom? _currentMediaSessionRoom;
+  Map<String, String> _currentMediaSessionHeaders = const <String, String>{};
+  String? _lastMediaSessionState;
+
+  /// Updates the Android MediaSession metadata for the active live room.
+  void updateMediaSessionRoom(LiveRoom room, {Map<String, String>? headers}) {
+    if (_disposed) return;
+    _currentMediaSessionRoom = room;
+    if (headers != null) {
+      _currentMediaSessionHeaders = headers;
+    }
+    unawaited(
+      AndroidMediaSession.updateRoomMetadata(
+        room,
+        headers: _currentMediaSessionHeaders,
+      ),
+    );
+  }
+
+  /// Refreshes the Android MediaSession playback state (e.g. after channel skip
+  /// callbacks change on route entry).
+  void refreshMediaSessionPlaybackState() {
+    if (_disposed || _currentMediaSessionRoom == null) return;
+    final state = _lastMediaSessionState;
+    if (state != null) {
+      unawaited(AndroidMediaSession.updatePlaybackState(state: state));
+    }
+  }
+
+  void _syncMediaSessionState(String state) {
+    if (_disposed || _currentMediaSessionRoom == null) return;
+    _lastMediaSessionState = state;
+    unawaited(AndroidMediaSession.updatePlaybackState(state: state));
+  }
+
   /// A video track that carries no picture (placeholder track or audio-live
   /// platform): the room cover shows instead of a black frame.
   final _dummyVideoSubject = BehaviorSubject<bool>.seeded(false);
@@ -583,11 +626,13 @@ final class LivePlayerFacade {
       _adapterBuffering = false;
       _playingSubject.add(true);
       _setPictureAvailable(true);
+      _syncMediaSessionState('playing');
       return;
     }
 
     if (event is PlayerAdapterPaused) {
       _playingSubject.add(false);
+      _syncMediaSessionState('paused');
       // A pause is not the end of the room, and ExoPlayer reports one for every
       // buffering hiccup (`onIsPlayingChanged` is playWhenReady && READY). Only
       // [PlayerAdapterStopped] and close() release the background wallpaper:
@@ -600,11 +645,13 @@ final class LivePlayerFacade {
       _adapterBuffering = false;
       _playingSubject.add(false);
       _setPictureAvailable(false);
+      _syncMediaSessionState('stopped');
       return;
     }
 
     if (event case PlayerAdapterBuffering(buffering: final buffering)) {
       _adapterBuffering = buffering;
+      _syncMediaSessionState(buffering ? 'buffering' : (_playingSubject.value ? 'playing' : 'paused'));
       return;
     }
 
@@ -645,12 +692,18 @@ final class LivePlayerFacade {
     switch (state.playback) {
       case PlayerPlaybackState.playing:
         _setPictureAvailable(true);
+        _syncMediaSessionState('playing');
       case PlayerPlaybackState.opening:
+        _setPictureAvailable(false);
+        _syncMediaSessionState('buffering');
       case PlayerPlaybackState.idle:
       case PlayerPlaybackState.stopped:
         _setPictureAvailable(false);
+        _syncMediaSessionState('stopped');
       case PlayerPlaybackState.paused:
+        _syncMediaSessionState('paused');
       case PlayerPlaybackState.buffering:
+        _syncMediaSessionState('buffering');
       case PlayerPlaybackState.seeking:
       case PlayerPlaybackState.stopping:
       case PlayerPlaybackState.completed:
@@ -699,6 +752,11 @@ final class LivePlayerFacade {
     ];
 
     _lastHeaders = effectiveHeaders;
+
+    if (room != null) {
+      updateMediaSessionRoom(room, headers: effectiveHeaders);
+      _syncMediaSessionState('buffering');
+    }
 
     // A new request replaces the old lines, so the relays that served them are
     // retired first; the sources of this request get their own.
@@ -803,6 +861,10 @@ final class LivePlayerFacade {
   /// Stops playback and releases the player.
   Future<void> close() async {
     if (_disposed) return;
+    _currentMediaSessionRoom = null;
+    _currentMediaSessionHeaders = const <String, String>{};
+    _lastMediaSessionState = null;
+    unawaited(AndroidMediaSession.clear());
     await _controller.close();
     await _closeSourceRelays();
     _boundHandle = null;
@@ -871,6 +933,8 @@ final class LivePlayerFacade {
     }
 
     var request = _lastRequest;
+    final previousRoom = _currentMediaSessionRoom;
+    final previousHeaders = _currentMediaSessionHeaders;
 
     // Unmount the surface first: the retired adapter's widget must leave
     // the tree before its texture is disposed.
@@ -880,6 +944,11 @@ final class LivePlayerFacade {
 
     if (_disposed || !resumeCurrentSource || request == null || request.sources.isEmpty) {
       return;
+    }
+
+    if (previousRoom != null) {
+      updateMediaSessionRoom(previousRoom, headers: previousHeaders);
+      _syncMediaSessionState('buffering');
     }
 
     // Manual engine switch runs the same single-use-URL refresh as the
@@ -1033,6 +1102,10 @@ final class LivePlayerFacade {
     if (_disposed) return;
 
     _disposed = true;
+    _currentMediaSessionRoom = null;
+    _currentMediaSessionHeaders = const <String, String>{};
+    _lastMediaSessionState = null;
+    unawaited(AndroidMediaSession.clear());
 
     await _closeSourceRelays();
 

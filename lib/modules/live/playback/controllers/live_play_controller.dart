@@ -267,6 +267,7 @@ class LivePlayController extends _$LivePlayController {
     // viewer just asked to watch.
     showRoomInfo();
     _holdScreenAwake();
+    _playerManager?.updateMediaSessionRoom(detail);
 
     unawaited(ref.read(danmakuSessionControllerProvider(args).notifier).connectRoom(detail));
 

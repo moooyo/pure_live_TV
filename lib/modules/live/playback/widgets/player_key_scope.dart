@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:pure_live/exports/package_export.dart';
 import 'package:pure_live/app/router/app/app_router.dart';
+import 'package:pure_live/player/core/android_media_session.dart';
+import 'package:pure_live/player/global_player_service.dart';
 import 'package:pure_live/modules/live/playback/models/live_play_args.dart';
 import 'package:pure_live/services/favorites/favorite_room_controller.dart';
 import 'package:pure_live/modules/live/playback/states/live_play_state.dart';
@@ -48,8 +50,29 @@ class _PlayerKeyScopeState extends ConsumerState<PlayerKeyScope> {
   /// The window rapid presses have to accumulate within.
   static const Duration _channelDebounceWindow = Duration(milliseconds: 300);
 
+  static _PlayerKeyScopeState? _mediaSessionSkipOwner;
+
+  @override
+  void initState() {
+    super.initState();
+    _mediaSessionSkipOwner = this;
+    AndroidMediaSession.bindChannelSkipCallbacks(
+      onSkipNext: () {
+        if (mounted) _switchChannel(1);
+      },
+      onSkipPrevious: () {
+        if (mounted) _switchChannel(-1);
+      },
+    );
+    GlobalPlayerService.instance.livePlayer?.refreshMediaSessionPlaybackState();
+  }
+
   @override
   void dispose() {
+    if (_mediaSessionSkipOwner == this) {
+      _mediaSessionSkipOwner = null;
+      AndroidMediaSession.bindChannelSkipCallbacks();
+    }
     _leftTapTimer?.cancel();
     _channelDebounce?.cancel();
     _focusNode.dispose();
