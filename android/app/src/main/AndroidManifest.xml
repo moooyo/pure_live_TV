@@ -42,6 +42,31 @@ build warning and misleads readers into thinking it still has an effect.
 				<category android:name="android.intent.category.LEANBACK_LAUNCHER" />
 				<category android:name="android.intent.category.LAUNCHER" />
 			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+				<data android:scheme="http" />
+				<data android:scheme="https" />
+				<data android:host="live.bilibili.com" />
+				<data android:host="www.huya.com" />
+				<data android:host="huya.com" />
+				<data android:host="m.huya.com" />
+				<data android:host="www.douyu.com" />
+				<data android:host="douyu.com" />
+				<data android:host="m.douyu.com" />
+				<data android:host="live.douyin.com" />
+				<data android:host="v.douyin.com" />
+				<data android:host="live.kuaishou.com" />
+				<data android:host="live.kuaishou.cn" />
+				<data android:host="cc.163.com" />
+			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+				<data android:scheme="purelive" />
+			</intent-filter>
 		</activity>
 		<meta-data android:name="com.google.android.gms.tv.application.banner" android:resource="@drawable/app_banner" />
 		<meta-data android:name="flutterEmbedding" android:value="2" />
