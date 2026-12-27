@@ -54,4 +54,60 @@ void main() {
       expect(meta.fallbackArtworkUrl, isEmpty);
     });
   });
+
+  group('AndroidMediaSession.buildQueue', () {
+    test('places current room at id 0 and wraps remaining rooms in circular order', () {
+      const r1 = LiveRoom(roomId: '1', platform: 'huya', title: 'Room 1', nick: 'Host 1');
+      const r2 = LiveRoom(roomId: '2', platform: 'douyu', title: 'Room 2', nick: 'Host 2');
+      const r3 = LiveRoom(roomId: '3', platform: 'bilibili', title: 'Room 3', nick: 'Host 3');
+
+      final queue = AndroidMediaSession.buildQueue(
+        candidates: const <LiveRoom>[r1, r2, r3, r2],
+        currentRoom: r2,
+      );
+
+      expect(queue.map((e) => e.id).toList(), <int>[0, 1, 2]);
+      expect(queue.map((e) => e.room.roomId).toList(), <String>['2', '3', '1']);
+      expect(queue[1].title, 'Room 3');
+      expect(queue[1].subtitle, 'Host 3 · 哔哩哔哩');
+    });
+
+    test('returns empty queue when only the current room is available', () {
+      const r1 = LiveRoom(roomId: '1', platform: 'huya', title: 'Only Room', nick: 'Host');
+      expect(
+        AndroidMediaSession.buildQueue(candidates: const <LiveRoom>[r1], currentRoom: r1),
+        isEmpty,
+      );
+    });
+  });
+
+  group('AndroidMediaSession.buildLiveCustomActions', () {
+    test('includes next_line only when multiple lines exist', () {
+      final singleLine = AndroidMediaSession.buildLiveCustomActions(
+        danmakuEnabled: true,
+        lineIndex: 0,
+        lineCount: 1,
+      );
+      expect(singleLine.map((a) => a.id).toList(), <String>[
+        AndroidMediaSession.actionToggleDanmaku,
+        AndroidMediaSession.actionRefreshStream,
+      ]);
+      expect(singleLine.first.label, '弹幕开');
+      expect(singleLine.first.active, isTrue);
+
+      final multiLine = AndroidMediaSession.buildLiveCustomActions(
+        danmakuEnabled: false,
+        lineIndex: 1,
+        lineCount: 3,
+      );
+      expect(multiLine.map((a) => a.id).toList(), <String>[
+        AndroidMediaSession.actionToggleDanmaku,
+        AndroidMediaSession.actionNextLine,
+        AndroidMediaSession.actionRefreshStream,
+      ]);
+      expect(multiLine[0].label, '弹幕关');
+      expect(multiLine[0].active, isFalse);
+      expect(multiLine[1].label, '线路 2/3');
+    });
+  });
 }

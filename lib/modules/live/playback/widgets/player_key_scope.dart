@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'package:pure_live/exports/common_export.dart';
 import 'package:pure_live/exports/package_export.dart';
 import 'package:pure_live/app/router/app/app_router.dart';
 import 'package:pure_live/player/core/android_media_session.dart';
 import 'package:pure_live/player/global_player_service.dart';
 import 'package:pure_live/modules/live/playback/models/live_play_args.dart';
+import 'package:pure_live/services/danmaku_settings/danmaku_settings_controller.dart';
 import 'package:pure_live/services/favorites/favorite_room_controller.dart';
 import 'package:pure_live/modules/live/playback/states/live_play_state.dart';
 import 'package:pure_live/modules/live/playback/controllers/live_play_controller.dart';
@@ -63,8 +65,84 @@ class _PlayerKeyScopeState extends ConsumerState<PlayerKeyScope> {
       onSkipPrevious: () {
         if (mounted) _switchChannel(-1);
       },
+      onSelectQueueRoom: (LiveRoom room) {
+        if (mounted) _switchToRoom(room);
+      },
+      onCustomAction: (String action) {
+        if (mounted) _handleMediaCustomAction(action);
+      },
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncMediaSessionExtras();
+    });
     GlobalPlayerService.instance.livePlayer?.refreshMediaSessionPlaybackState();
+  }
+
+  List<LiveRoom> _mediaSessionQueueCandidates() {
+    final controller = ref.read(livePlayControllerProvider(widget.args).notifier);
+    final rooms = <LiveRoom>[...controller.channelRooms];
+    final favRooms = ref.read(favoriteRoomControllerProvider).favoriteRooms;
+    for (final room in favRooms) {
+      if (room.platform == Sites.iptvSite || room.liveStatus != LiveStatus.live) continue;
+      if (rooms.any((existing) => existing.hasSameIdentity(room))) continue;
+      rooms.add(room);
+    }
+    return rooms;
+  }
+
+  void _syncMediaSessionExtras() {
+    if (!mounted || _mediaSessionSkipOwner != this) return;
+    final playState = ref.read(livePlayControllerProvider(widget.args));
+    final danmaku = ref.read(danmakuSettingsControllerProvider);
+    final danmakuEnabled = danmaku.enableDanmakuDisplay && !danmaku.hideDanmaku;
+
+    unawaited(
+      AndroidMediaSession.updateQueue(
+        candidates: _mediaSessionQueueCandidates(),
+        currentRoom: playState.room,
+      ),
+    );
+    unawaited(
+      AndroidMediaSession.updateCustomActions(
+        AndroidMediaSession.buildLiveCustomActions(
+          danmakuEnabled: danmakuEnabled,
+          lineIndex: playState.lineIndex,
+          lineCount: playState.playUrls.length,
+        ),
+      ),
+    );
+  }
+
+  void _switchToRoom(LiveRoom target) {
+    if (!mounted) return;
+    final playState = ref.read(livePlayControllerProvider(widget.args));
+    if (playState.room != null && target.hasSameIdentity(playState.room!)) {
+      return;
+    }
+    final rooms = _mediaSessionQueueCandidates();
+    LivePlayRoute(LivePlayArgs.fromRoom(target, playlist: rooms, showChannelBanner: true)).replace(context);
+  }
+
+  void _handleMediaCustomAction(String action) {
+    if (!mounted) return;
+    final controller = ref.read(livePlayControllerProvider(widget.args).notifier);
+    final playState = ref.read(livePlayControllerProvider(widget.args));
+    switch (action) {
+      case AndroidMediaSession.actionToggleDanmaku:
+        final settings = ref.read(danmakuSettingsControllerProvider);
+        final enabled = settings.enableDanmakuDisplay && !settings.hideDanmaku;
+        ref.read(danmakuSettingsControllerProvider.notifier).updateSettings(
+              settings.copyWith(enableDanmakuDisplay: !enabled, hideDanmaku: enabled),
+            );
+      case AndroidMediaSession.actionNextLine:
+        final count = playState.playUrls.length;
+        if (count > 1) {
+          final nextIndex = (playState.lineIndex + 1) % count;
+          unawaited(controller.changeLine(nextIndex));
+        }
+      case AndroidMediaSession.actionRefreshStream:
+        unawaited(controller.retry());
+    }
   }
 
   @override
@@ -226,6 +304,26 @@ class _PlayerKeyScopeState extends ConsumerState<PlayerKeyScope> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<LivePlayState>(livePlayControllerProvider(widget.args), (previous, next) {
+      if (previous?.room != next.room ||
+          previous?.lineIndex != next.lineIndex ||
+          previous?.playUrls.length != next.playUrls.length) {
+        _syncMediaSessionExtras();
+      }
+    });
+    ref.listen(danmakuSettingsControllerProvider, (previous, next) {
+      final prevEnabled = previous != null && previous.enableDanmakuDisplay && !previous.hideDanmaku;
+      final nextEnabled = next.enableDanmakuDisplay && !next.hideDanmaku;
+      if (previous == null || prevEnabled != nextEnabled) {
+        _syncMediaSessionExtras();
+      }
+    });
+    ref.listen(favoriteRoomControllerProvider, (previous, next) {
+      if (previous?.favoriteRooms != next.favoriteRooms) {
+        _syncMediaSessionExtras();
+      }
+    });
+
     return PopScope(
       // Back closes what is on screen before it leaves the player: an option
       // list, then the side panel, then the controls and the room card — and
