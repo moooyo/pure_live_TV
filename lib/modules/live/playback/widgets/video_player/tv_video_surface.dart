@@ -1,3 +1,4 @@
+import 'package:media_core/media_core.dart';
 import 'package:pure_live/player/index.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:pure_live/exports/package_export.dart';
@@ -262,6 +263,33 @@ class _TvVideoSurfaceState extends ConsumerState<TvVideoSurface> {
       // Flush to the bottom edge: the bar's own black band is the anchor, and
       // floating it above the edge left a strip of live picture under it.
       children.add(Positioned(left: 0, right: 0, bottom: 0, child: VideoControllerPanel(args: widget.args)));
+    } else if (state.playerState.playback == PlayerPlaybackState.paused && !state.showSidePanel) {
+      // Surface an unmistakable paused badge when paused remotely (e.g. via
+      // phone MediaSession) so a paused frame is never mistaken for a stream freeze.
+      children.add(
+        Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.62),
+              borderRadius: BorderRadius.circular(28.ts(context)),
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 20.ts(context), vertical: 12.ts(context)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.pause_rounded, color: Colors.white, size: 28.ts(context)),
+                  SizedBox(width: 8.ts(context)),
+                  Text(
+                    i18n('multiview_pause'),
+                    style: AppTextStyles.t18.copyWith(color: Colors.white, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
     }
 
     // Room info and the channel toast paint last, above whichever overlay is up.
