@@ -3,9 +3,11 @@ package com.mystyle.purelive.tv
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaDescription
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -36,6 +38,12 @@ class MediaSessionChannel(
         Thread(runnable, "PureLiveMediaArtwork").apply { isDaemon = true }
     }
 
+    private data class CustomActionSpec(
+        val id: String,
+        val label: String,
+        val active: Boolean,
+    )
+
     private var mediaSession: MediaSession? = null
     private var disposed = false
 
@@ -44,7 +52,15 @@ class MediaSessionChannel(
     private var lastArtworkUrl: String = ""
     private var lastFallbackArtworkUrl: String = ""
     private var lastPlaybackState: Int = PlaybackState.STATE_NONE
-    private var lastActions: Long = -1L
+    private var lastCanSkipNext: Boolean = false
+    private var lastCanSkipPrevious: Boolean = false
+    private var lastEmittedPlaybackKey: String = ""
+
+    private var currentQueueItems: List<MediaSession.QueueItem> = emptyList()
+    private var currentActiveQueueId: Long = MediaSession.QueueItem.UNKNOWN_ID.toLong()
+    private var currentQueueTitle: String = ""
+    private var lastQueueSignature: String = ""
+    private var currentCustomActions: List<CustomActionSpec> = emptyList()
 
     private var cachedArtworkUrl: String? = null
     private var cachedArtworkBitmap: Bitmap? = null
@@ -86,6 +102,19 @@ class MediaSessionChannel(
                 handleUpdatePlaybackState(stateName, canSkipNext, canSkipPrevious)
                 result.success(null)
             }
+            "updateQueue" -> {
+                val rawItems = call.argument<List<*>>("items").orEmpty()
+                val activeQueueId = (call.argument<Number>("activeQueueId")?.toLong())
+                    ?: MediaSession.QueueItem.UNKNOWN_ID.toLong()
+                val queueTitle = call.argument<String>("queueTitle")?.trim().orEmpty()
+                handleUpdateQueue(rawItems, activeQueueId, queueTitle)
+                result.success(null)
+            }
+            "updateCustomActions" -> {
+                val rawActions = call.argument<List<*>>("actions").orEmpty()
+                handleUpdateCustomActions(rawActions)
+                result.success(null)
+            }
             "clear" -> {
                 handleClear()
                 result.success(null)
@@ -117,7 +146,21 @@ class MediaSessionChannel(
                 override fun onSkipToPrevious() {
                     dispatchTransportAction("previous")
                 }
+
+                override fun onSkipToQueueItem(id: Long) {
+                    dispatchQueueItemSkip(id)
+                }
+
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    dispatchCustomAction(action)
+                }
             }, mainHandler)
+            if (currentQueueItems.isNotEmpty()) {
+                setQueue(currentQueueItems)
+                if (currentQueueTitle.isNotEmpty()) {
+                    setQueueTitle(currentQueueTitle)
+                }
+            }
             isActive = true
             mediaSession = this
         }
@@ -129,6 +172,28 @@ class MediaSessionChannel(
             if (!disposed) {
                 runCatching {
                     channel.invokeMethod("onTransportAction", action)
+                }
+            }
+        }
+    }
+
+    private fun dispatchQueueItemSkip(queueId: Long) {
+        if (disposed) return
+        mainHandler.post {
+            if (!disposed) {
+                runCatching {
+                    channel.invokeMethod("onSkipToQueueItem", queueId)
+                }
+            }
+        }
+    }
+
+    private fun dispatchCustomAction(action: String) {
+        if (disposed) return
+        mainHandler.post {
+            if (!disposed) {
+                runCatching {
+                    channel.invokeMethod("onCustomAction", action)
                 }
             }
         }
@@ -226,6 +291,69 @@ class MediaSessionChannel(
         session.setMetadata(builder.build())
     }
 
+    private fun handleUpdateQueue(
+        rawItems: List<*>,
+        activeQueueId: Long,
+        queueTitle: String,
+    ) {
+        val parsed = ArrayList<MediaSession.QueueItem>(rawItems.size)
+        val sig = StringBuilder()
+        for (entry in rawItems) {
+            val map = entry as? Map<*, *> ?: continue
+            val id = (map["id"] as? Number)?.toLong() ?: continue
+            val title = map["title"]?.toString()?.trim().orEmpty()
+            if (title.isEmpty()) continue
+            val subtitle = map["subtitle"]?.toString()?.trim().orEmpty()
+            val desc = MediaDescription.Builder()
+                .setMediaId(id.toString())
+                .setTitle(title)
+                .apply {
+                    if (subtitle.isNotEmpty()) setSubtitle(subtitle)
+                }
+                .build()
+            parsed.add(MediaSession.QueueItem(desc, id))
+            sig.append(id).append('|').append(title).append('|').append(subtitle).append('\n')
+        }
+        sig.append("active=").append(activeQueueId).append('|').append(queueTitle)
+        val signature = sig.toString()
+        if (signature == lastQueueSignature) {
+            return
+        }
+        lastQueueSignature = signature
+        currentQueueItems = parsed
+        currentActiveQueueId = activeQueueId
+        currentQueueTitle = queueTitle
+
+        val session = mediaSession ?: return
+        session.setQueue(if (parsed.isEmpty()) null else parsed)
+        if (queueTitle.isNotEmpty()) {
+            session.setQueueTitle(queueTitle)
+        }
+        if (lastPlaybackState != PlaybackState.STATE_NONE) {
+            emitPlaybackState(session)
+        }
+    }
+
+    private fun handleUpdateCustomActions(rawActions: List<*>) {
+        val parsed = ArrayList<CustomActionSpec>(rawActions.size)
+        for (entry in rawActions) {
+            val map = entry as? Map<*, *> ?: continue
+            val id = map["id"]?.toString()?.trim().orEmpty()
+            val label = map["label"]?.toString()?.trim().orEmpty()
+            if (id.isEmpty() || label.isEmpty()) continue
+            val active = (map["active"] as? Boolean) ?: false
+            parsed.add(CustomActionSpec(id = id, label = label, active = active))
+        }
+        if (parsed == currentCustomActions) {
+            return
+        }
+        currentCustomActions = parsed
+        val session = mediaSession ?: return
+        if (lastPlaybackState != PlaybackState.STATE_NONE) {
+            emitPlaybackState(session)
+        }
+    }
+
     private fun handleUpdatePlaybackState(
         stateName: String,
         canSkipNext: Boolean,
@@ -244,25 +372,46 @@ class MediaSessionChannel(
         }
 
         val session = ensureSession()
+        lastPlaybackState = stateCode
+        lastCanSkipNext = canSkipNext
+        lastCanSkipPrevious = canSkipPrevious
+        emitPlaybackState(session)
+    }
+
+    private fun emitPlaybackState(session: MediaSession) {
+        val stateCode = lastPlaybackState
+        if (stateCode == PlaybackState.STATE_NONE) return
+
         var actions = PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_STOP
-        if (canSkipNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if (canSkipPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if (lastCanSkipNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if (lastCanSkipPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if (currentQueueItems.isNotEmpty()) actions = actions or PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM
 
-        if (stateCode == lastPlaybackState && actions == lastActions) {
+        val key = "$stateCode|$actions|$currentActiveQueueId|$currentCustomActions"
+        if (key == lastEmittedPlaybackKey) {
             return
         }
-        lastPlaybackState = stateCode
-        lastActions = actions
+        lastEmittedPlaybackKey = key
 
         val speed = if (stateCode == PlaybackState.STATE_PLAYING) 1.0f else 0.0f
-        val playbackState = PlaybackState.Builder()
+        val builder = PlaybackState.Builder()
             .setActions(actions)
             .setState(stateCode, 0L, speed, SystemClock.elapsedRealtime())
-            .build()
-        session.setPlaybackState(playbackState)
+        if (currentActiveQueueId != MediaSession.QueueItem.UNKNOWN_ID.toLong()) {
+            builder.setActiveQueueItemId(currentActiveQueueId)
+        }
+        for (action in currentCustomActions) {
+            val extras = Bundle().apply { putBoolean("active", action.active) }
+            builder.addCustomAction(
+                PlaybackState.CustomAction.Builder(action.id, action.label, android.R.drawable.ic_menu_manage)
+                    .setExtras(extras)
+                    .build()
+            )
+        }
+        session.setPlaybackState(builder.build())
     }
 
     private fun handleClear() {
@@ -273,7 +422,14 @@ class MediaSessionChannel(
         lastArtworkUrl = ""
         lastFallbackArtworkUrl = ""
         lastPlaybackState = PlaybackState.STATE_NONE
-        lastActions = -1L
+        lastCanSkipNext = false
+        lastCanSkipPrevious = false
+        lastEmittedPlaybackKey = ""
+        currentQueueItems = emptyList()
+        currentActiveQueueId = MediaSession.QueueItem.UNKNOWN_ID.toLong()
+        currentQueueTitle = ""
+        lastQueueSignature = ""
+        currentCustomActions = emptyList()
 
         val session = mediaSession
         mediaSession = null
@@ -285,6 +441,7 @@ class MediaSessionChannel(
                         .setState(PlaybackState.STATE_STOPPED, 0L, 0f, SystemClock.elapsedRealtime())
                         .build()
                 )
+                session.setQueue(null)
                 session.setMetadata(null)
                 session.isActive = false
                 session.release()
