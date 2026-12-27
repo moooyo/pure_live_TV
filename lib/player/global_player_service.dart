@@ -263,11 +263,13 @@ final class FvpHostConfig {
 
   /// Audio backends, or null where mdk's own default is fine.
   ///
-  /// Android goes through OpenSL first: libmdk's AAudio output crashes on
-  /// dispose, stutters on devices with a coarse clock and dies on output
-  /// routing changes.
+  /// Android prefers AudioTrack first: it queries `AudioTrack.getTimestamp()`
+  /// (so Bluetooth A2DP AVDTP delay reporting stays lip-synced and avoids
+  /// OpenSL's rapid buffer-queue stop/restart churn on 10ms A2DP periods),
+  /// while still keeping AAudio last because libmdk's AAudio output crashes on
+  /// dispose and breaks on output routing changes.
   static List<String>? audioBackends() =>
-      defaultTargetPlatform == TargetPlatform.android ? const <String>['OpenSL', 'AudioTrack', 'AAudio'] : null;
+      defaultTargetPlatform == TargetPlatform.android ? const <String>['AudioTrack', 'OpenSL', 'AAudio'] : null;
 
   static PlayerAdapterCapabilities capabilities() {
     if (defaultTargetPlatform == TargetPlatform.android) {
